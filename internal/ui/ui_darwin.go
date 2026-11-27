@@ -88,7 +88,7 @@ func (u *UserInterface) initializePlatform() error {
 			// The method set of origDelegate must sync with GLFWWindowDelegate's implementation.
 			// See cocoa_window.m in GLFW.
 			{
-				// The timer added in initializeWindowAfterCreation calls this.
+				// The display link or timer added in initializeWindowAfterCreation calls this.
 				Cmd: sel_trackingLoopTick,
 				Fn: func(id objc.ID, cmd objc.SEL, timer objc.ID) {
 					if !u.IsRunnableWhileMenuOpen() {
@@ -365,6 +365,10 @@ var (
 	sel_windowWillExitFullScreen      = objc.RegisterName("windowWillExitFullScreen:")
 
 	sel_addTimer_forMode                                       = objc.RegisterName("addTimer:forMode:")
+	sel_addToRunLoop_forMode                                   = objc.RegisterName("addToRunLoop:forMode:")
+	sel_contentView                                            = objc.RegisterName("contentView")
+	sel_displayLinkWithTarget_selector                         = objc.RegisterName("displayLinkWithTarget:selector:")
+	sel_respondsToSelector                                     = objc.RegisterName("respondsToSelector:")
 	sel_mainRunLoop                                            = objc.RegisterName("mainRunLoop")
 	sel_timerWithTimeInterval_target_selector_userInfo_repeats = objc.RegisterName("timerWithTimeInterval:target:selector:userInfo:repeats:")
 	sel_trackingLoopTick                                       = objc.RegisterName("trackingLoopTick:")
@@ -576,13 +580,26 @@ func (u *glfwBackend) initializeWindowAfterCreation(w *glfw.Window) error {
 	nswindow.Send(sel_setDelegate, delegate)
 
 	// AppKit shows menus, like the one for hovering over the green button, in a tracking loop inside
-	// event polling, and the game loop cannot proceed until the menu closes. A timer only in the
+	// event polling, and the game loop cannot proceed until the menu closes. A ticker only in the
 	// tracking loop's mode stays idle otherwise and renders frames meanwhile, if the game asked for
 	// it with SetRunnableWhileMenuOpen.
 	pool := cocoa.NSAutoreleasePool_new()
 	defer pool.Release()
+	mainRunLoop := objc.ID(class_NSRunLoop).Send(sel_mainRunLoop)
+
+	// As of macOS 14, a view's display link fires in sync with the refresh rate of the display the
+	// view is on, and follows the window to another display. A fixed-interval timer would cap the
+	// frame rate at its interval, like 60 FPS on a 120 Hz or 240 Hz display.
+	view := nswindow.Send(sel_contentView)
+	if view != 0 && objc.Send[bool](view, sel_respondsToSelector, sel_displayLinkWithTarget_selector) {
+		if link := view.Send(sel_displayLinkWithTarget_selector, delegate, sel_trackingLoopTick); link != 0 {
+			link.Send(sel_addToRunLoop_forMode, mainRunLoop, nsEventTrackingRunLoopMode.ID)
+			return nil
+		}
+	}
+
 	timer := objc.ID(class_NSTimer).Send(sel_timerWithTimeInterval_target_selector_userInfo_repeats, 1.0/60, delegate, sel_trackingLoopTick, 0, true)
-	objc.ID(class_NSRunLoop).Send(sel_mainRunLoop).Send(sel_addTimer_forMode, timer, nsEventTrackingRunLoopMode.ID)
+	mainRunLoop.Send(sel_addTimer_forMode, timer, nsEventTrackingRunLoopMode.ID)
 	return nil
 }
 

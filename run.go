@@ -515,8 +515,8 @@ func IsRunnableWhileMenuOpen() bool {
 //
 // On macOS, a menu opened from the window (the menu bar's menus, or the one shown when hovering over
 // the green button) runs AppKit's tracking loop on the main thread, and the game stops until the
-// menu closes. If the given value is true, Update and Draw keep running at 60 Hz meanwhile, as they
-// do during a live window resize.
+// menu closes. If the given value is true, Update and Draw keep running meanwhile, as they do during
+// a live window resize: at the display's refresh rate from macOS 14 on, and at 60 Hz before.
 // The initial state is false, which is the upstream behavior.
 //
 // SetRunnableWhileMenuOpen does nothing on other platforms, whose menus don't stop the game loop.
