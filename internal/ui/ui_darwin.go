@@ -88,6 +88,18 @@ func (u *UserInterface) initializePlatform() error {
 			// The method set of origDelegate must sync with GLFWWindowDelegate's implementation.
 			// See cocoa_window.m in GLFW.
 			{
+				// The timer added in initializeWindowAfterCreation calls this.
+				Cmd: sel_trackingLoopTick,
+				Fn: func(id objc.ID, cmd objc.SEL, timer objc.ID) {
+					if !u.IsRunnableWhileMenuOpen() {
+						return
+					}
+					if b, ok := u.runningBackend().(*glfwBackend); ok {
+						b.forceUpdateFrameInTrackingLoop()
+					}
+				},
+			},
+			{
 				Cmd: sel_windowShouldClose,
 				Fn: func(id objc.ID, cmd objc.SEL, sender objc.ID) bool {
 					return id.Send(sel_origDelegate).Send(cmd, sender) != 0
@@ -312,6 +324,8 @@ var (
 	class_NSEvent             = objc.GetClass("NSEvent")
 	class_NSMutableDictionary = objc.GetClass("NSMutableDictionary")
 	class_NSNumber            = objc.GetClass("NSNumber")
+	class_NSRunLoop           = objc.GetClass("NSRunLoop")
+	class_NSTimer             = objc.GetClass("NSTimer")
 	class_NSUserDefaults      = objc.GetClass("NSUserDefaults")
 )
 
@@ -349,6 +363,11 @@ var (
 	sel_windowShouldClose             = objc.RegisterName("windowShouldClose:")
 	sel_windowWillEnterFullScreen     = objc.RegisterName("windowWillEnterFullScreen:")
 	sel_windowWillExitFullScreen      = objc.RegisterName("windowWillExitFullScreen:")
+
+	sel_addTimer_forMode                                       = objc.RegisterName("addTimer:forMode:")
+	sel_mainRunLoop                                            = objc.RegisterName("mainRunLoop")
+	sel_timerWithTimeInterval_target_selector_userInfo_repeats = objc.RegisterName("timerWithTimeInterval:target:selector:userInfo:repeats:")
+	sel_trackingLoopTick                                       = objc.RegisterName("trackingLoopTick:")
 )
 
 // syncModKeysFromOS reconciles modifier key state to the current OS state.
@@ -555,7 +574,57 @@ func (u *glfwBackend) initializeWindowAfterCreation(w *glfw.Window) error {
 	nswindow := objc.ID(cocoaWindow)
 	delegate := objc.ID(class_EbitengineWindowDelegate).Send(sel_alloc).Send(sel_initWithOrigDelegate, nswindow.Send(sel_delegate))
 	nswindow.Send(sel_setDelegate, delegate)
+
+	// AppKit shows menus, like the one for hovering over the green button, in a tracking loop inside
+	// event polling, and the game loop cannot proceed until the menu closes. A timer only in the
+	// tracking loop's mode stays idle otherwise and renders frames meanwhile, if the game asked for
+	// it with SetRunnableWhileMenuOpen.
+	pool := cocoa.NSAutoreleasePool_new()
+	defer pool.Release()
+	timer := objc.ID(class_NSTimer).Send(sel_timerWithTimeInterval_target_selector_userInfo_repeats, 1.0/60, delegate, sel_trackingLoopTick, 0, true)
+	objc.ID(class_NSRunLoop).Send(sel_mainRunLoop).Send(sel_addTimer_forMode, timer, nsEventTrackingRunLoopMode.ID)
 	return nil
+}
+
+// forceUpdateFrameInTrackingLoop runs one frame while an AppKit tracking loop blocks event polling.
+//
+// forceUpdateFrameInTrackingLoop must be called from the main thread.
+func (u *glfwBackend) forceUpdateFrameInTrackingLoop() {
+	// The tracking loop might run inside another main-thread operation, where the window must not be queried.
+	if !u.pollingEvents || u.forcingFrame {
+		return
+	}
+
+	// Like the game loop, skip a window that is not on the screen: presenting there waits for a
+	// throttled display link (#3405), which would make the menu laggy.
+	visible, err := u.isWindowVisible()
+	if err != nil {
+		u.setError(err)
+		return
+	}
+	occluded, err := u.isWindowOccluded()
+	if err != nil {
+		u.setError(err)
+		return
+	}
+	if !visible || occluded {
+		return
+	}
+
+	outsideWidth, outsideHeight, screenWidth, screenHeight, err := u.layoutSizes()
+	if err != nil {
+		u.setError(err)
+		return
+	}
+	m, err := u.currentMonitor()
+	if err != nil {
+		u.setError(err)
+		return
+	}
+	if m == nil {
+		return
+	}
+	u.forceUpdateFrameDuringPollEvents(outsideWidth, outsideHeight, screenWidth, screenHeight, m.DeviceScaleFactor())
 }
 
 func (u *glfwBackend) skipTaskbar() error {
@@ -580,6 +649,8 @@ func (u *glfwBackend) afterWindowCreation() error {
 var (
 	nsStringAqua     = cocoa.NSString_alloc().InitWithUTF8String("NSAppearanceNameAqua")
 	nsStringDarkAqua = cocoa.NSString_alloc().InitWithUTF8String("NSAppearanceNameDarkAqua")
+
+	nsEventTrackingRunLoopMode = cocoa.NSString_alloc().InitWithUTF8String("NSEventTrackingRunLoopMode")
 )
 
 // setWindowColorModeImpl must be called from the main thread.

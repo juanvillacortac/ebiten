@@ -504,6 +504,29 @@ func IsRunnableOnUnfocused() bool {
 	return ui.Get().IsRunnableOnUnfocused()
 }
 
+// IsRunnableWhileMenuOpen reports whether the game keeps running while a menu of its window is open.
+//
+// IsRunnableWhileMenuOpen is concurrent-safe.
+func IsRunnableWhileMenuOpen() bool {
+	return ui.Get().IsRunnableWhileMenuOpen()
+}
+
+// SetRunnableWhileMenuOpen sets whether the game keeps running while a menu of its window is open.
+//
+// On macOS, a menu opened from the window (the menu bar's menus, or the one shown when hovering over
+// the green button) runs AppKit's tracking loop on the main thread, and the game stops until the
+// menu closes. If the given value is true, Update and Draw keep running at 60 Hz meanwhile, as they
+// do during a live window resize.
+// The initial state is false, which is the upstream behavior.
+//
+// SetRunnableWhileMenuOpen does nothing on other platforms, whose menus don't stop the game loop.
+// This function is specific to this fork of Ebitengine.
+//
+// SetRunnableWhileMenuOpen is concurrent-safe.
+func SetRunnableWhileMenuOpen(runnable bool) {
+	ui.Get().SetRunnableWhileMenuOpen(runnable)
+}
+
 // SetRunnableOnUnfocused sets the state if the game runs even in the background.
 //
 // If the given value is true, the game runs even in the background e.g. when losing focus.

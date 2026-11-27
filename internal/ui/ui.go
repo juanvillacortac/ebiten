@@ -77,6 +77,7 @@ type UserInterface struct {
 	err atomic.Pointer[error]
 
 	isScreenClearedEveryFrame atomic.Bool
+	runnableWhileMenuOpen     atomic.Bool
 	graphicsLibrary           atomic.Int32
 	running                   atomic.Bool
 	terminated                atomic.Bool
@@ -261,6 +262,16 @@ func (u *UserInterface) IsScreenClearedEveryFrame() bool {
 
 func (u *UserInterface) SetScreenClearedEveryFrame(cleared bool) {
 	u.isScreenClearedEveryFrame.Store(cleared)
+}
+
+// IsRunnableWhileMenuOpen reports whether frames keep running while a menu of the window is open.
+func (u *UserInterface) IsRunnableWhileMenuOpen() bool {
+	return u.runnableWhileMenuOpen.Load()
+}
+
+// SetRunnableWhileMenuOpen sets whether frames keep running while a menu of the window is open.
+func (u *UserInterface) SetRunnableWhileMenuOpen(runnable bool) {
+	u.runnableWhileMenuOpen.Store(runnable)
 }
 
 func (u *UserInterface) setGraphicsLibrary(library GraphicsLibrary) {
